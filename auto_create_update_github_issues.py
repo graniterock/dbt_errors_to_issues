@@ -21,8 +21,10 @@ DBT_CLOUD_ACCOUNT_ID = os.getenv("DBT_CLOUD_ACCOUNT_ID")
 GITHUB_API_TOKEN = os.getenv("GITHUB_API_TOKEN")
 GITHUB_REPO = 'graniterock/dbt_cloud'
 
-DBT_JOB_IDS = [7911, 801705, 724792, 771791, 7932, 801733]  # Example only
-TEST_MODE = False
+DBT_JOB_IDS = [7911, 724792, 771791, 7932
+            #    , 801733, 801705
+               ]  # Example only
+TEST_MODE = True
 
 if not DBT_CLOUD_API_TOKEN:
     raise ValueError("DBT_CLOUD_API_TOKEN is not set.")
