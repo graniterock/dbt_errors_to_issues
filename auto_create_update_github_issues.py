@@ -21,10 +21,10 @@ DBT_CLOUD_ACCOUNT_ID = os.getenv("DBT_CLOUD_ACCOUNT_ID")
 GITHUB_API_TOKEN = os.getenv("GITHUB_API_TOKEN")
 GITHUB_REPO = 'graniterock/dbt_cloud'
 
-DBT_JOB_IDS = [7911, 724792, 771791, 7932
-            #    , 801733, 801705
+DBT_JOB_IDS = [7911, 724792, 771791, 7932,801705
+            #    801733,
                ]  # Example only
-TEST_MODE = True
+TEST_MODE = False
 
 if not DBT_CLOUD_API_TOKEN:
     raise ValueError("DBT_CLOUD_API_TOKEN is not set.")
@@ -239,19 +239,21 @@ def search_github_issues(title, state):
     Returns a list of issues whose titles exactly match `title`.
     """
     search_url = "https://api.github.com/search/issues"
-    # For exact title matches, we do something like this:
     query = f"repo:{GITHUB_OWNER}/{GITHUB_REPO_NAME} is:issue is:{state} in:title {title}"
     params = {"q": query}
-    
+
     resp = requests.get(search_url, headers=GITHUB_HEADERS, params=params)
+    if resp.status_code == 403:
+        print(Fore.RED + "GitHub API rate limit exceeded or insufficient permissions.")
+        print(Fore.RED + f"URL: {resp.url}")
+        return []
     resp.raise_for_status()
     data = resp.json()
-    
+
     # Filter down to exact title matches
     items = data.get("items", [])
     issues = [i for i in items if i["title"] == title]
     return issues
-
 def get_issue_comments(issue_number):
     comments = []
     page = 1
@@ -364,6 +366,9 @@ def build_ongoing_failure_comment(run_details):
     if not isinstance(run_details, dict):
         run_details = {}
     job = run_details.get("job", {})
+    if not isinstance(job, dict):
+        job = {}
+
     job_id = job.get("id", "Unknown Job ID")
     job_name = job.get("name", "Unknown Job Name")
     project_id = job.get("project_id", "Unknown Project ID")
@@ -385,7 +390,11 @@ def build_ongoing_failure_comment(run_details):
 def build_success_comment(run_details):
     if not isinstance(run_details, dict):
         run_details = {}
-    job = run_details.get("job", {})
+
+    job = run_details.get("job") or {}
+    if not isinstance(job, dict):
+        job = {}
+
     job_id = job.get("id", "Unknown Job ID")
     job_name = job.get("name", "Unknown Job Name")
     project_id = job.get("project_id", "Unknown Project ID")
@@ -455,84 +464,66 @@ def is_issue_created_today(issue):
 # -----------------------------------------------------------------------------
 # handle_run(...) - We still do direct calls to GH by title if we haven't refactored
 # -----------------------------------------------------------------------------
-def handle_run(unique_id, run_id, execution_time, is_failure, error_message, compiled_code, project_id):
+def handle_run(unique_id, run_id, execution_time, is_failure, error_message, compiled_code, project_id, open_issues_by_title, run_details):
     """
-    Creates/Updates GitHub issues for failing/passing results, using your logic.
-    (We haven't changed it to dictionary lookups—this is your existing approach.)
+    Creates or updates GitHub issues for a model result.
+    Returns issue title if something was updated/created, otherwise None.
     """
     model_names = extract_models_from_compiled_code(compiled_code or "")
     if len(model_names) == 1:
         issue_title = f"{model_names[0]}"
-    else:
+    else: 
         issue_title = f"{unique_id} (Multiple Models)"
 
-    # Now we do direct calls:
-    existing_issues = search_github_issues(issue_title, state="open")
+    existing_issues = open_issues_by_title.get(issue_title, [])
 
-    # If any are labeled "ignore", skip
+    # Skip if "ignore" label is present
     for issue in existing_issues:
         labels_lower = [lbl["name"].lower() for lbl in issue.get("labels", [])]
         if "ignore" in labels_lower:
-            print(Fore.YELLOW + f"Issue #{issue['number']} for '{issue_title}' has label 'ignore'. Skipping updates.")
-            return
+            print(Fore.YELLOW + f"Issue #{issue['number']} for '{issue_title}' is marked 'ignore'. Skipping.")
+            return None
 
-    closed_issues = []
-    if is_failure and not existing_issues:
-        closed_issues = search_github_issues(issue_title, state="closed")
-
-    is_continued_error = (is_failure and len(existing_issues) > 0)
-
+    # If failure: create new or update existing issue
     run_details = get_run_details(run_id)
     run_link = f"https://cloud.getdbt.com/deploy/{DBT_CLOUD_ACCOUNT_ID}/projects/{project_id}/runs/{run_id}"
     exec_time_str = format_timestamp(execution_time)
 
     if is_failure:
         if existing_issues:
-            # Ongoing
             issue = existing_issues[0]
             issue_number = issue["number"]
             comments = get_issue_comments(issue_number)
+
             if has_comment_today(comments, "ongoing_failure"):
-                print(Fore.YELLOW + f"Issue #{issue_number} for '{issue_title}' already updated today. Skipping.")
-                return
+                print(Fore.YELLOW + f"Issue #{issue_number} already updated today for failure.")
+                return None
+
             comment = build_ongoing_failure_comment(run_details)
             add_comment_to_issue(issue_number, comment)
-            current_labels = get_issue_labels(issue_number)
 
-            # remove "Recent Successful Run" or "New Run Failure"
+            current_labels = get_issue_labels(issue_number)
             new_labels = [lbl for lbl in current_labels if lbl not in ("Recent Successful Run", "New Run Failure")]
             if "Ongoing Run Failure" not in new_labels:
                 new_labels.append("Ongoing Run Failure")
             update_issue_labels(issue_number, new_labels)
-            print(Fore.WHITE + f"Updated existing issue #{issue_number} (Ongoing Run Failure).")
+
+            print(Fore.CYAN + f"Updated existing issue #{issue_number} for '{issue_title}' (ongoing failure).")
+            return issue_title
+
         else:
-            # brand new
+            # New failure, create new issue
+            closed_issues = search_github_issues(issue_title, state="closed")
             body = build_initial_issue_body(
                 run_id, exec_time_str, run_link, error_message, compiled_code,
                 model_names, unique_id, closed_issues, False, project_id
             )
             new_issue = create_github_issue(issue_title, body, labels=["New Run Failure"])
-            issue_number = new_issue["number"]
-            print(Fore.RED + f"Created new issue #{issue_number} for '{issue_title}' (New Run Failure).")
-    else:
-        # success scenario
-        if existing_issues:
-            issue = existing_issues[0]
-            issue_number = issue["number"]
-            comments = get_issue_comments(issue_number)
-            if has_comment_today(comments, "success"):
-                print(Fore.YELLOW + f"Issue #{issue_number} for '{issue_title}' already updated today. Skipping.")
-                return
-            comment = build_success_comment(run_details)
-            add_comment_to_issue(issue_number, comment)
-            current_labels = get_issue_labels(issue_number)
-            new_labels = [lbl for lbl in current_labels if lbl not in ("New Run Failure", "Ongoing Run Failure")]
-            if "Recent Successful Run" not in new_labels:
-                new_labels.append("Recent Successful Run")
-            update_issue_labels(issue_number, new_labels)
-            print(Fore.GREEN + f"Added success run comment to existing issue #{issue_number} for '{issue_title}'.")
-        else:
-            print(Fore.YELLOW + f"No active issue for '{issue_title}' and run is successful. No issue created.")
+            print(Fore.RED + f"Created new issue #{new_issue['number']} for '{issue_title}'.")
+            return issue_title
+
+    # Else: it's a success. But we only care about that in main(), step 2.
+    return None
 
 # -----------------------------------------------------------------------------
 # get_issue_counters_for_run(...) - Could also reduce calls
@@ -815,106 +806,124 @@ def main(full_refresh=False, all_production_jobs=False):
     tracker_data = load_run_tracker()
     last_processed_runs = tracker_data["last_processed_run_id"]
 
-    # Decide which jobs to process
     if all_production_jobs:
         print(Fore.BLUE + "Auto-discovering all production jobs...")
         jobs_to_process = discover_all_production_jobs()
     else:
         jobs_to_process = DBT_JOB_IDS
-    
+
     if not jobs_to_process:
         print(Fore.CYAN + "No jobs to process.")
         return
 
-    mode_str = "Full Refresh" if full_refresh else "Normal"
-    print(Fore.BLUE + f"Jobs to process ({mode_str}): {jobs_to_process}")
+    print(Fore.BLUE + f"Processing jobs: {jobs_to_process}")
 
-    # For each job
+    # Step 0: Fetch open GitHub issues once
+    open_issues = fetch_open_issues()
+    open_issues_by_title = build_open_issues_by_title(open_issues)
+
+    updated_issue_titles = set()
+    all_results = []
+    latest_result_by_uid = {}
+    run_details_by_run_id = {}
+
+    # Step 1: Gather run results from all jobs and find latest result per unique_id
     for job_id in jobs_to_process:
-        # fetch (or cache) job info to ensure we have it in tracker
         job_name, project_id, project_name = fetch_or_cache_job_info(job_id, tracker_data)
 
-        print(Fore.MAGENTA + f"Processing Job ID {job_id} ({job_name}) ...")
-
-        if not project_id:
-            print(Fore.MAGENTA + f"No valid project_id for job {job_id}. Skipping.")
-            continue
-
-        # get most recent run
         run = get_most_recent_run_for_job(job_id)
         if not run:
-            print(Fore.MAGENTA + f"No runs found for Job ID {job_id}.")
             continue
 
         run_id = run["id"]
+        execution_time = run.get("created_at", "")
+
+        # Save run details once
+        run_details = get_run_details(run_id)
+        run_details_by_run_id[run_id] = run_details
+
         if not full_refresh and last_processed_runs.get(str(job_id)) == run_id:
-            print(Fore.YELLOW + "Latest job run already processed. Skipping.")
+            print(Fore.YELLOW + f"Job {job_id} already processed.")
             continue
 
-        execution_time = run.get("created_at","")
         run_results_data = get_run_results(run_id)
         results = run_results_data.get("results", [])
-        failing = [r for r in results if r.get("status") in ("error","fail","warn")]
 
-        if len(failing) > 1:
-            if TEST_MODE:
-                # handle only first
-                first_fail = failing[0]
-                err_msg = first_fail.get("error") or first_fail.get("message") or "No error message."
-                handle_run(
-                    first_fail.get("unique_id",""),
-                    run_id,
-                    execution_time,
-                    True,
-                    err_msg,
-                    first_fail.get("compiled_code",""),
-                    project_id
-                )
-            else:
-                # handle all
-                for fr in failing:
-                    err_msg = fr.get("error") or fr.get("message") or "No error message."
-                    handle_run(
-                        fr.get("unique_id",""),
-                        run_id,
-                        execution_time,
-                        True,
-                        err_msg,
-                        fr.get("compiled_code",""),
-                        project_id
-                    )
-        elif len(failing) == 1:
-            single_fail = failing[0]
-            err_msg = single_fail.get("error") or single_fail.get("message") or "No error message."
-            handle_run(
-                single_fail.get("unique_id",""),
-                run_id,
-                execution_time,
-                True,
-                err_msg,
-                single_fail.get("compiled_code",""),
-                project_id
-            )
-        else:
-            # success => check each model for success if there's an open issue
-            for r in results:
-                s = r.get("status")
-                uid = r.get("unique_id","")
-                cc = r.get("compiled_code","")
-                em = r.get("error") or r.get("message") or "No error message."
-                if s in ("error","fail","warn"):
-                    handle_run(uid, run_id, execution_time, True, em, cc, project_id)
-                elif s == "success":
-                    handle_run(uid, run_id, execution_time, False, None, cc, project_id)
+        for r in results:
+            uid = r.get("unique_id", "")
+            r["_run_id"] = run_id
+            r["_execution_time"] = execution_time
+            r["_compiled_code"] = r.get("compiled_code", "")
+            r["_project_id"] = project_id
 
-        # Mark in tracker
+            # Store only latest by created_at
+            prev = latest_result_by_uid.get(uid)
+            if not prev or r["_execution_time"] > prev["_execution_time"]:
+                latest_result_by_uid[uid] = r
+
+            all_results.append(r)
+
         if not full_refresh:
             last_processed_runs[str(job_id)] = run_id
 
-    # save updated tracker (including any job info or last runs)
-    save_run_tracker(tracker_data)
+    # Step 2: Process all failures across latest unique_ids
+    for uid, result in latest_result_by_uid.items():
+        if result.get("status") not in ("error", "fail", "warn"):
+            continue
 
-    # Finally, produce summary
+        run_id = result["_run_id"]
+        execution_time = result["_execution_time"]
+        error_msg = result.get("error") or result.get("message") or "No error message."
+        compiled_code = result["_compiled_code"]
+        project_id = result["_project_id"]
+        run_details = run_details_by_run_id.get(run_id)
+
+        updated_title = handle_run(uid, run_id, execution_time, True, error_msg, compiled_code, project_id, open_issues_by_title, run_details)
+        if updated_title:
+            updated_issue_titles.add(updated_title)
+
+    # Step 3: Reconcile open issues — only if latest result shows success
+    issue_comments_cache = {}
+    issue_labels_cache = {}
+
+    for issue_title, issues in open_issues_by_title.items():
+        if issue_title in updated_issue_titles:
+            continue
+
+        issue = issues[0]
+        issue_number = issue["number"]
+
+        # Match latest result by issue title
+        matching_result = next((r for r in latest_result_by_uid.values()
+                                if build_issue_title_for_result(r.get("unique_id", ""), r["_compiled_code"]) == issue_title), None)
+
+        if not matching_result or matching_result.get("status") != "success":
+            continue
+
+        run_id = matching_result["_run_id"]
+        run_details = run_details_by_run_id.get(run_id)
+
+        # Caching labels/comments
+        if issue_number not in issue_comments_cache:
+            issue_comments_cache[issue_number] = get_issue_comments(issue_number)
+        if issue_number not in issue_labels_cache:
+            issue_labels_cache[issue_number] = get_issue_labels(issue_number)
+
+        comments = issue_comments_cache[issue_number]
+        if has_comment_today(comments, "success"):
+            continue
+
+        comment = build_success_comment(run_details)
+        add_comment_to_issue(issue_number, comment)
+
+        current_labels = issue_labels_cache[issue_number]
+        new_labels = [lbl for lbl in current_labels if lbl not in ("New Run Failure", "Ongoing Run Failure")]
+        if "Recent Successful Run" not in new_labels:
+            new_labels.append("Recent Successful Run")
+        update_issue_labels(issue_number, new_labels)
+        print(Fore.GREEN + f"Issue #{issue_number} marked as successful in latest run.")
+
+    save_run_tracker(tracker_data)
     summary_str = generate_summary(jobs_to_process, tracker_data)
     print("\n" + summary_str)
     print(Style.RESET_ALL + "Process complete.")
@@ -935,4 +944,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     main(full_refresh=args.full_refresh, all_production_jobs=args.all_production_jobs)
-
