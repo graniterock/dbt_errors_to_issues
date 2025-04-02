@@ -56,6 +56,7 @@ query ($environmentId: BigInt!, $first: Int!) {
       tests(first: $first) {  
         edges {  
           node {  
+            uniqueId  
             name  
             columnName  
             parents {  
@@ -112,6 +113,9 @@ def mark_issue_recovered(issue, executed_at):
 def get_run_url(account_id, project_id, run_id):
     return f"https://cloud.getdbt.com/deploy/{account_id}/projects/{project_id}/runs/{run_id}/" if run_id else ""
 
+def get_explore_url(account_id, project_id, unique_id):
+    return f"https://cloud.getdbt.com/explore/{account_id}/projects/{project_id}/environments/production/details/{unique_id}"
+
 # --- Main ---
 def main(test_mode=False, check_recoveries_only=False):
     all_models = {}
@@ -130,6 +134,7 @@ def main(test_mode=False, check_recoveries_only=False):
                 "executed_at": node["executionInfo"]["executeCompletedAt"],
                 "error": node["executionInfo"]["lastRunError"] or "No error message",
                 "run_url": get_run_url(DBT_CLOUD_ACCOUNT_ID, project_id, node["executionInfo"]["lastRunId"]),
+                "unique_id": node["uniqueId"]
             }
 
         # Process tests
@@ -144,7 +149,8 @@ def main(test_mode=False, check_recoveries_only=False):
                             "error": node["executionInfo"]["lastRunError"] or "No error message",
                             "executed_at": node["executionInfo"]["executeCompletedAt"],
                             "run_url": get_run_url(DBT_CLOUD_ACCOUNT_ID, project_id, node["executionInfo"]["lastRunId"]),
-                            "column": node.get("columnName")
+                            "column": node.get("columnName"),
+                            "unique_id": node["uniqueId"]
                         })
 
     count = 0
@@ -170,6 +176,7 @@ def main(test_mode=False, check_recoveries_only=False):
                 f"**Model Status:** {model_data['status']}",
                 f"**Executed At:** {model_data['executed_at']}",
                 f"**Run Link:** {model_data['run_url']}",
+                f"**Explore Link:** {get_explore_url(DBT_CLOUD_ACCOUNT_ID, project_id, model_data['unique_id'])}",
                 f"```\n{model_data['error']}\n```"
             ]
 
@@ -180,6 +187,7 @@ def main(test_mode=False, check_recoveries_only=False):
                         f"### {test['name']} ({test['status']})\n"
                         f"- Executed At: {test['executed_at']}\n"
                         f"- Run Link: {test['run_url']}\n"
+                        f"- Explore Link: {get_explore_url(DBT_CLOUD_ACCOUNT_ID, project_id, test['unique_id'])}\n"
                         f"- Column: {test['column']}\n"
                         f"```\n{test['error']}\n```"
                     )
@@ -201,7 +209,7 @@ def main(test_mode=False, check_recoveries_only=False):
             mark_issue_recovered(issue, model_data["executed_at"])
 
     print(Fore.WHITE + "\n✅ Done. Opening GitHub issues page...")
-    webbrowser.open(f"https://github.com/graniterock/dbt_cloud/issues?q=is:issue%20state:open%20sort:created-desc,updated-desc%20-label:ignore,%223.%20Eventually%22")
+    webbrowser.open(f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO_NAME}/issues?q=is:issue%20state:open%20sort:created-desc,updated-desc%20-label:ignore,%223.%20Eventually%22")
 
 # --- CLI Interface ---
 if __name__ == "__main__":
