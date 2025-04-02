@@ -103,8 +103,13 @@ def update_github_issue_comment(issue, comment_body):
     response.raise_for_status()
     print(Fore.CYAN + f"Issue updated: {issue['title']}")
 
-def mark_issue_recovered(issue, executed_at):
-    comment = f"**Recent Successful Run**\n\nExecuted at: {executed_at}\nModel is now running successfully."
+def mark_issue_recovered(issue, executed_at, run_url):
+    comment = (
+        f"**Recent Successful Run**\n\n"
+        f"Executed at: {executed_at}\n"
+        f"Run Link: {run_url}\n"
+        f"Model is now running successfully."
+    )
     requests.post(issue["comments_url"], headers=GITHUB_HEADERS, json={"body": comment})
     requests.patch(f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO_NAME}/issues/{issue['number']}",
                    headers=GITHUB_HEADERS, json={"labels": ["Recent Successful Run"]})
