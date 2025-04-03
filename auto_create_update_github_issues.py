@@ -260,12 +260,18 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
             model_names_to_uid[node["name"]] = node["uniqueId"]
 
         # Process tests and link failing ones by parent's name.
+# Process tests and link failing ones by parent's name.
         for edge in test_edges:
             node = edge["node"]
             if node["executionInfo"]["lastRunStatus"] in ["fail", "error", "warn"]:
                 model_parents = [p for p in node["parents"] if p["resourceType"] == "model"]
                 if model_parents:
-                    for parent in model_parents:
+                    # Check if any parent model name starts with "rpt_"
+                    report_parents = [p for p in model_parents if p["name"].startswith("rpt_")]
+                    # If any report models exist, use only them; otherwise, use all model parents.
+                    selected_parents = report_parents if report_parents else model_parents
+
+                    for parent in selected_parents:
                         key = parent["name"]
                         failing_tests_by_model[key].append({
                             "name": node["name"],
@@ -277,7 +283,6 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                             "unique_id": node["uniqueId"]
                         })
                 else:
-                    # Append additional project info so we can generate an explore link later
                     unlinked_tests.append({
                         "test_unique_id": node["uniqueId"],
                         "test_name": node["name"],
