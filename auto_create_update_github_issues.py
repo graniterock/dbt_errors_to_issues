@@ -253,9 +253,10 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                 "status": node["executionInfo"]["lastRunStatus"],
                 "executed_at": node["executionInfo"]["executeCompletedAt"],
                 "error": node["executionInfo"].get("lastRunError") or "No error message",
-                "run_url": get_run_url(DBT_CLOUD_API_TOKEN, project_id, node["executionInfo"]["lastRunId"]),
+                "run_url": get_run_url(DBT_CLOUD_ACCOUNT_ID, project_id, node["executionInfo"]["lastRunId"]),
                 "run_id": node["executionInfo"]["lastRunId"],
-                "unique_id": node["uniqueId"]
+                "unique_id": node["uniqueId"],
+                "project_id": project_id
             }
             model_names_to_uid[node["name"]] = node["uniqueId"]
 
@@ -278,7 +279,7 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                             "status": node["executionInfo"]["lastRunStatus"],
                             "error": node["executionInfo"].get("lastRunError") or "No error message",
                             "executed_at": node["executionInfo"]["executeCompletedAt"],
-                            "run_url": get_run_url(DBT_CLOUD_API_TOKEN, project_id, node["executionInfo"]["lastRunId"]),
+                            "run_url": get_run_url(DBT_CLOUD_ACCOUNT_ID, project_id, node["executionInfo"]["lastRunId"]),
                             "run_id": node["executionInfo"]["lastRunId"],
                             "unique_id": node["uniqueId"]
                         })
@@ -290,7 +291,7 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                         "error": node["executionInfo"].get("lastRunError") or "No error message",
                         "run_id": node["executionInfo"]["lastRunId"],
                         "executed_at": node["executionInfo"]["executeCompletedAt"],
-                        "run_url": get_run_url(DBT_CLOUD_API_TOKEN, project_id, node["executionInfo"]["lastRunId"]),
+                        "run_url": get_run_url(DBT_CLOUD_ACCOUNT_ID, project_id, node["executionInfo"]["lastRunId"]),
                         "project_id": project_id
                     })
 
@@ -306,7 +307,7 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
         is_failing = model_data["status"] in ["fail", "error", "warn"]
         has_failing_tests = title in failing_tests_by_model
         run_id = model_data["run_id"]
-        explore_link = get_explore_url(DBT_CLOUD_API_TOKEN, ENVIRONMENT_PROJECT_MAP[ENVIRONMENT_IDS[0]], model_data["unique_id"])
+        explore_link = get_explore_url(DBT_CLOUD_ACCOUNT_ID, model_data["project_id"], model_data["unique_id"])
 
         if check_recoveries_only:
             if issue:
@@ -403,7 +404,7 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
     for test in unlinked_tests:
         issue_title = f"{test['test_name']}"
         current_unlinked_titles.add(issue_title)
-        test_explore_link = get_explore_url(DBT_CLOUD_API_TOKEN, test["project_id"], test["test_unique_id"])
+        test_explore_link = get_explore_url(DBT_CLOUD_ACCOUNT_ID, test["project_id"], test["test_unique_id"])
         body = f"""**Test Status:** {test['status']}
 Run ID: {test['run_id']}
 Executed At: {test['executed_at']}
