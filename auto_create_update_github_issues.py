@@ -441,7 +441,7 @@ Explore Link: {test_explore_link}
 
     print(Fore.WHITE + "\n✅ Done. Opening GitHub issues page...")
     if not dry_run:
-        webbrowser.open(f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO_NAME}/issues?q=is:issue%20state:open%20sort:created-desc,updated-desc%20-label:ignore,%223.%20Eventually%22")
+        webbrowser.open(f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO_NAME}/issues?q=is%3Aissue%20state%3Aopen%20sort%3Acreated-desc%2Cupdated-desc%20-label%3A%22Waiting%20for%20Production%22")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process dbt Cloud model and test issues via Discovery API")
