@@ -9,7 +9,21 @@ from colorama import init, Fore
 import argparse
 import webbrowser
 from datetime import datetime, timezone
+import logging
+from pathlib import Path
 
+log_dir = Path("logs")
+log_dir.mkdir(exist_ok=True)
+log_file = log_dir / f"dbt_errors_to_issues_{datetime.now().strftime('%Y-%m-%d')}.log"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(log_file, encoding="utf-8"),
+        logging.StreamHandler()  # This keeps printing to the console
+    ]
+)
 # --- Setup ---
 load_dotenv()
 DBT_CLOUD_API_TOKEN = os.getenv("DBT_CLOUD_API_TOKEN")
@@ -162,11 +176,14 @@ def delete_comment(comment_url):
     response = requests.delete(comment_url, headers=GITHUB_HEADERS)
     if response.status_code == 204:
         print(Fore.MAGENTA + f"Deleted comment: {comment_url}")
+        logging.info("Scanning for today's bot-created comments...")
     else:
         print(Fore.RED + f"Failed to delete comment: {comment_url} ({response.status_code})")
+        logging.info(f"Issue created: {title}")
 
 def cleanup_today_comments(dry_run=False):
     print(Fore.MAGENTA + "🪞 Scanning for today's bot-created comments...")
+    logging.info("Scanning for today's bot-created comments...")
     open_issues = get_open_issues()
     today = datetime.now(timezone.utc).date()
     for issue in open_issues.values():
@@ -187,12 +204,14 @@ def create_github_issue(title, body, labels):
     response = requests.post(url, headers=GITHUB_HEADERS, json={"title": title, "body": body, "labels": labels})
     response.raise_for_status()
     print(Fore.RED + f"Issue created: {title}")
+    logging.info(f"Issue created: {title}")
 
 def update_github_issue_comment(issue, comment_body):
     comment_body += "\n\n<!-- dbt-discovery-bot -->"
     response = requests.post(issue["comments_url"], headers=GITHUB_HEADERS, json={"body": comment_body})
     response.raise_for_status()
     print(Fore.CYAN + f"Issue updated: {issue['title']}")
+    logging.info(f"Issue updated: {issue['title']}")
 
 def mark_issue_recovered(issue, executed_at, run_url, run_id, explore_link):
     comment = f"""**Recent Successful Run**
@@ -211,6 +230,7 @@ Model is now running successfully.
         json={"labels": ["Recent Successful Run"]}
     )
     print(Fore.GREEN + f"Issue marked recovered: {issue['title']}")
+    logging.info(f"Issue marked recovered: {issue['title']}")
 
 def mark_unlinked_issue_recovered(issue):
     comment = """**This failing unlinked test is now passing.**
@@ -225,6 +245,7 @@ No failing test was detected.
         json={"labels": ["Recent Successful Run"]}
     )
     print(Fore.GREEN + f"Issue marked recovered: {issue['title']}")
+    logging.info(f"Issue marked recovered: {issue['title']}")
 
 def get_run_url(account_id, project_id, run_id):
     return f"https://cloud.getdbt.com/deploy/{account_id}/projects/{project_id}/runs/{run_id}/" if run_id else ""
@@ -323,8 +344,10 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                             mark_issue_recovered(issue, model_data["executed_at"], model_data["run_url"], run_id, explore_link)
                     else:
                         print(Fore.YELLOW + f"Issue already marked recovered: {title}")
+                        logging.info(f"Issue already marked recovered: {title}")
                 else:
                     print(Fore.YELLOW + f"Model or related tests still failing: {title}")
+                    logging.info(f"Model or related tests still failing: {title}")
             continue
 
         if is_failing or has_failing_tests:
@@ -384,6 +407,7 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                         update_github_issue_comment(issue, full_body)
                 else:
                     print(Fore.YELLOW + f"Issue unchanged (same run): {title}")
+                    logging.info(f"Issue unchanged (same run): {title}")
         elif issue and not is_failing and not has_failing_tests:
             latest_comment = get_latest_comment(issue)
             model_status_success = (model_data["status"] == "success")
@@ -396,8 +420,10 @@ def main(test_mode=False, check_recoveries_only=False, dry_run=False):
                         mark_issue_recovered(issue, model_data["executed_at"], model_data["run_url"], run_id, explore_link)
                 else:
                     print(Fore.YELLOW + f"Issue already marked recovered: {title}")
+                    logging.info(f"Issue already marked recovered: {title}")
             else:
                 print(Fore.YELLOW + f"Model or related tests still failing: {title}")
+                logging.info(f"Model or related tests still failing: {title}")
 
     # Process unlinked tests as separate issues
     current_unlinked_titles = set()
@@ -430,6 +456,7 @@ Explore Link: {test_explore_link}
                     update_github_issue_comment(issue, body)
             else:
                 print(Fore.YELLOW + f"Unlinked test issue unchanged: {issue_title}")
+                logging.info(f"Unlinked test issue unchanged: {issue_title}")
 
     # Mark recovered any unlinked test issues that are no longer failing
     for title, issue in open_issues.items():
@@ -444,6 +471,7 @@ Explore Link: {test_explore_link}
         webbrowser.open(f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO_NAME}/issues?q=is%3Aissue%20state%3Aopen%20sort%3Acreated-desc%2Cupdated-desc%20-label%3A%22Waiting%20for%20Production%22")
 
 if __name__ == "__main__":
+    logging.info("--------------- Script started at " + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " ------------")
     parser = argparse.ArgumentParser(description="Process dbt Cloud model and test issues via Discovery API")
     parser.add_argument("--test", action="store_true", help="Run in test mode (process only first issue)")
     parser.add_argument("--check-recoveries", action="store_true", help="Only check if open issues have recovered")
@@ -456,3 +484,4 @@ if __name__ == "__main__":
         exit(0)
 
     main(test_mode=args.test, check_recoveries_only=args.check_recoveries, dry_run=args.dry_run)
+    logging.info("--------------- Script finished at " + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " ------------")

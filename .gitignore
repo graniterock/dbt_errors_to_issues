@@ -1,4 +1,5 @@
 .vscode/
+logs/
 .cursor/
 .venv
 .env
