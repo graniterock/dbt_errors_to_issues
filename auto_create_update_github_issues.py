@@ -113,7 +113,12 @@ def fetch_all_models(env_id):
         variables = {"environmentId": env_id, "first": first, "after": after}
         response = requests.post(GRAPHQL_URL, headers=HEADERS, json={"query": query, "variables": variables})
         response.raise_for_status()
-        models_data = response.json()["data"]["environment"]["applied"]["models"]
+        response_json = response.json()
+        print(f"DEBUG: API Response: {response_json}")
+        if not response_json.get("data") or not response_json["data"].get("environment"):
+            print(f"ERROR: Unexpected API response structure. Response: {response_json}")
+            raise Exception(f"API returned unexpected structure: {response_json}")
+        models_data = response_json["data"]["environment"]["applied"]["models"]
         models_edges.extend(models_data["edges"])
         if models_data["pageInfo"]["hasNextPage"]:
             after = models_data["pageInfo"]["endCursor"]
